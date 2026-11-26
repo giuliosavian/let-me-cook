@@ -1,0 +1,6 @@
+letmecook-report.md
+letmecook-share.md
+.venv/
+__pycache__/
+*.egg-info/
+build/

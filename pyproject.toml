@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+
+[project]
+name = "letmecook"
+version = "0.1.0"
+description = "Local, read-only check-up of your Mac shell habits: aliases, credentials in history, Downloads, git/SSH, system security."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Let me cook contributors" }]
+classifiers = [
+    "Environment :: Console",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+]
+dependencies = []
+
+[project.scripts]
+letmecook = "letmecook.cli:main"
+
+[tool.setuptools]
+packages = ["letmecook"]
