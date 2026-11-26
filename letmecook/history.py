@@ -23,6 +23,24 @@ MAX_SEQUENCES = 5
 MIN_CHARS_SAVED = 3
 # Suggestions whose upper estimate is below this (min/month) are noise: dropped.
 MIN_MINUTES = 0.1
+# zoxide is proposed only if `cd` to frequent folders add up to at least this per month.
+ZOXIDE_MIN_CD_PER_MONTH = 10
+# Below this many zsh commands (or without timestamps) we suggest better history settings.
+HISTORY_MIN_COMMANDS = 1000
+# Alias names: at least this long, at most NAME_MAX_LEN.
+NAME_MIN_LEN = 3
+NAME_MAX_LEN = 6
+# Tokens skipped when building an alias name from initials.
+NAME_NOISE = {"run", "python", "python3", "-m"}
+# Shell builtins/keywords that `shutil.which` cannot see.
+SHELL_WORDS = {
+    "for", "set", "let", "pwd", "end", "die", "jobs", "kill", "read", "type", "exec", "eval",
+    "echo", "test", "time", "true", "wait", "then", "else", "done", "case", "esac", "local",
+    "print", "source", "alias", "hash", "trap", "exit", "export", "unset", "while", "until",
+    "select", "function", "repeat", "false", "fc", "bg", "fg", "cd",
+}
+VENV_RE = re.compile(r"^(?:source|\.)\s+\S*bin/activate(?:\.\w+)?$")
+PROJECT_RE = re.compile(r"^(?:uv run|(?:npm|pnpm|yarn) run|python3? \S+\.py)(?:\s|$)")
 
 
 @dataclass
@@ -135,29 +153,49 @@ def shell_quote(s):
     return "'" + s.replace("'", "'\\''") + "'"
 
 
-def _initials(cmd):
-    out = ""
-    for tok in cmd.split():
-        t = tok.lstrip("-")
-        if t and t[0].isalnum():
-            out += t[0].lower()
-    return out
+def _word(tok):
+    return re.sub(r"[^a-z0-9]", "", tok.lower())
+
+
+def _name_candidates(cmd):
+    """Readable names, best first: initials of significant words (skipping
+    run/python/-m), then the last word spelled out a bit more, then the same
+    with every token. Never numeric suffixes."""
+    toks = [t for t in cmd.split() if _word(t)]
+    sig = [t for t in toks if t.lower() not in NAME_NOISE] or toks
+    for group in (sig, toks):
+        words = [_word(t) for t in group]
+        ini = "".join(w[0] for w in words)
+        if NAME_MIN_LEN <= len(ini) <= NAME_MAX_LEN:
+            yield ini
+        head, last = ini[:-1], words[-1] if words else ""
+        for k in range(2, len(last) + 1):
+            cand = head + last[:k]
+            if len(cand) > NAME_MAX_LEN:
+                break
+            if len(cand) >= NAME_MIN_LEN:
+                yield cand
 
 
 def make_name(cmd, taken, is_command=shutil.which):
-    """Short alias name from token initials, avoiding clashes."""
-    base = _initials(cmd)[:4]
-    if len(base) < 2:
-        first = re.sub(r"[^a-z0-9]", "", cmd.split()[0].lower()) if cmd.split() else ""
-        base = (first[:3] or "lmc")
-    if not base[0].isalpha():
-        base = "x" + base
-    name, n = base, 2
-    while name in taken or is_command(name):
-        name = "%s%d" % (base, n)
-        n += 1
-    taken.add(name)
-    return name
+    """Short readable alias name, or None if every candidate clashes with an
+    existing command, shell builtin or another proposed name."""
+    for name in _name_candidates(cmd):
+        if not name[0].isalpha():
+            continue
+        if name in taken or name in SHELL_WORDS or is_command(name):
+            continue
+        taken.add(name)
+        return name
+    return None
+
+
+def is_venv_activate(n):
+    return bool(VENV_RE.match(n))
+
+
+def is_project_specific(n):
+    return bool(PROJECT_RE.match(n))
 
 
 def _rates(sources, keyfn, exclude):
@@ -184,7 +222,7 @@ def _is_cd(n):
 
 
 def _alias_key(n):
-    if _is_cd(n) or len(n) < 6:
+    if _is_cd(n) or is_venv_activate(n) or len(n) < 6:
         return None
     return n
 
@@ -197,6 +235,8 @@ def analyze_aliases(sources, exclude, min_count, is_command=shutil.which):
         if cnt < min_count:
             break
         name = make_name(cmd, taken, is_command)
+        if not name:
+            continue
         saved = len(cmd) - len(name)
         minutes = model.typing_minutes(monthly[cmd], saved)
         if saved < MIN_CHARS_SAVED or minutes[1] < MIN_MINUTES:
@@ -210,8 +250,9 @@ def analyze_aliases(sources, exclude, min_count, is_command=shutil.which):
         advices.append(model.Advice(
             category="aliases",
             title="Alias for `%s`" % cmd,
-            problem="Typed %d times in the period (about %.0f/month), %d characters saved each time."
-            % (cnt, pm, saved),
+            problem="Typed %d times in the period (about %.0f/month), %d characters saved each time.%s"
+            % (cnt, pm, saved, " Project-specific: consider a `just`/Makefile task instead."
+               if is_project_specific(cmd) else ""),
             tool="Shell alias (built into zsh/bash)",
             apply=["Add to ~/.zshrc:  alias %s=%s" % (name, shell_quote(cmd))],
             remove=["Delete that line from ~/.zshrc, then run:  unalias %s" % name],
@@ -230,7 +271,7 @@ def analyze_sequences(sources, exclude, aliased, min_count, taken, is_command=sh
             for i in range(len(norm) - size + 1):
                 win = norm[i:i + size]
                 cmds = tuple(w[0] for w in win)
-                if any(x is None or _is_cd(x) for x in cmds) or len(set(cmds)) < size:
+                if any(x is None or _is_cd(x) or is_venv_activate(x) for x in cmds) or len(set(cmds)) < size:
                     continue
                 if any(win[j][1] and win[j + 1][1] and abs(win[j + 1][1] - win[j][1]) > SEQ_MAX_GAP
                        for j in range(size - 1)):
@@ -259,6 +300,8 @@ def analyze_sequences(sources, exclude, aliased, min_count, taken, is_command=sh
         if len(advices) >= MAX_SEQUENCES:
             break
         name = make_name(" ".join(seq), taken, is_command)
+        if not name:
+            continue
         saved = typed - len(name)
         if saved < MIN_CHARS_SAVED or model.typing_minutes(monthly[seq], saved)[1] < MIN_MINUTES:
             taken.discard(name)
@@ -292,9 +335,9 @@ def _cd_key(n):
 def analyze_cd(sources, exclude, min_count):
     counts, monthly = _rates(sources, _cd_key, exclude)
     freq = [(t, c) for t, c in counts.most_common() if c >= min_count]
-    if not freq:
-        return []
     reps = sum(monthly[t] for t, _ in freq)
+    if not freq or reps < ZOXIDE_MIN_CD_PER_MONTH:
+        return []
     details = ["`cd %s` — %d times" % (t, c) for t, c in freq[:5]]
     return [model.Advice(
         category="navigation",
@@ -324,3 +367,73 @@ def you_should_use_advice():
         ],
         remove=["Delete that line from ~/.zshrc", "brew uninstall zsh-you-should-use"],
     )
+
+
+def analyze_venv(sources, exclude, min_count):
+    """`source .venv/bin/activate` typed by hand -> uv run or direnv (one advice)."""
+    counts, monthly = _rates(sources, lambda n: n if is_venv_activate(n) else None, exclude)
+    total = sum(counts.values())
+    if total < min_count:
+        return []
+    lo = hi = 0.0
+    for cmd in counts:  # the whole command disappears: same typing formula
+        m = model.typing_minutes(monthly[cmd], len(cmd))
+        lo, hi = lo + m[0], hi + m[1]
+    if hi < MIN_MINUTES:
+        return []
+    uses_uv = any((normalize(e.cmd) or "").split()[:1] == ["uv"] for s in sources for e in s.entries)
+    pm = sum(monthly.values())
+    problem = ("You activated a virtualenv by hand %d times in the period (about %.0f/month)."
+               % (total, pm))
+    details = ["`%s` — %d times" % (c, n) for c, n in counts.most_common(3)]
+    if uses_uv:
+        return [model.Advice(
+            category="shell",
+            title="Stop activating virtualenvs by hand",
+            problem=problem + " You already use uv: `uv run` uses the project's .venv without activating it.",
+            tool="uv run (already installed)",
+            apply=["Instead of activating, prefix the command:  uv run python main.py   /   uv run pytest"],
+            remove=["Nothing to undo: you can go back to `source .venv/bin/activate` at any time"],
+            minutes=(lo, hi),
+            details=details,
+        )]
+    return [model.Advice(
+        category="shell",
+        title="Stop activating virtualenvs by hand",
+        problem=problem + " direnv activates it automatically when you enter the project folder.",
+        tool="direnv (Homebrew)",
+        apply=[
+            "brew install direnv",
+            "Add to ~/.zshrc:  eval \"$(direnv hook zsh)\"",
+            "In each project folder:  echo 'source .venv/bin/activate' > .envrc && direnv allow",
+        ],
+        remove=["Delete the direnv line from ~/.zshrc", "Delete the .envrc files you created",
+                "brew uninstall direnv"],
+        minutes=(lo, hi),
+        details=details,
+    )]
+
+
+def history_settings_advice(sources):
+    """zsh history without timestamps or too short -> better settings (no time claimed)."""
+    zsh = [s for s in sources if "zsh" in s.label.lower()]
+    if not zsh:
+        return []
+    n = sum(len(s.all_entries) for s in zsh)
+    no_ts = not any(s.has_ts for s in zsh)
+    if not no_ts and n >= HISTORY_MIN_COMMANDS:
+        return []
+    why = "has no timestamps" if no_ts else "has only %d commands" % n
+    return [model.Advice(
+        category="shell",
+        title="Keep a longer, timestamped zsh history",
+        problem="Your zsh history %s, so this report's estimates are rough. With timestamps and "
+        "a longer history the next check-up measures your habits more accurately." % why,
+        tool="zsh history options (built into zsh)",
+        apply=[
+            "Add to ~/.zshrc:  setopt EXTENDED_HISTORY",
+            "Add to ~/.zshrc:  HISTSIZE=50000",
+            "Add to ~/.zshrc:  SAVEHIST=50000",
+        ],
+        remove=["Delete those three lines from ~/.zshrc (zsh defaults apply in new shells)"],
+    )]

@@ -109,6 +109,11 @@ class AnalysisTests(unittest.TestCase):
         s.period_days = 30.0
         adv = history.analyze_cd([s], set(), 5)
         self.assertEqual(len(adv), 1)
+        # 6 cd in 90 days -> 2/month < ZOXIDE_MIN_CD_PER_MONTH: noise, dropped
+        s.period_days = 90.0
+        self.assertEqual(history.analyze_cd([s], set(), 5), [])
+        s.period_days = 30.0
+        adv = history.analyze_cd([s], set(), 5)
         self.assertAlmostEqual(adv[0].minutes[0], 0.5)
         self.assertAlmostEqual(adv[0].minutes[1], 1.25)
         self.assertIn("brew uninstall zoxide", adv[0].remove)
@@ -126,7 +131,58 @@ class AnalysisTests(unittest.TestCase):
 
     def test_name_avoids_existing_commands(self):
         taken = set()
-        self.assertEqual(history.make_name("git status", taken, lambda n: n == "gs"), "gs2")
+        self.assertEqual(history.make_name("git status", taken, lambda n: n == "gst"), "gsta")
+        self.assertEqual(history.make_name("git status", taken, NO_CMD), "gst")
+
+    def test_names_are_readable(self):
+        taken = set()
+        names = [history.make_name(c, taken, NO_CMD) for c in (
+            "uv run python -m myapp", "uv run python -m myapp --dev", "npm run build", "ls -la")]
+        self.assertEqual(names, ["umy", "umd", "nbu", "lla"])
+        for n in names:
+            self.assertGreaterEqual(len(n), 3)
+            self.assertFalse(any(ch.isdigit() for ch in n))
+        self.assertIsNone(history.make_name("ab", set(), NO_CMD))
+        self.assertNotEqual(history.make_name("set echo test", set(), NO_CMD), "set")
+
+    def test_project_specific_note(self):
+        s = self._source(["uv run python -m myapp"], days=10)
+        adv, _, _ = history.analyze_aliases([s], set(), 5, is_command=NO_CMD)
+        self.assertIn("Project-specific: consider a `just`/Makefile task", adv[0].problem)
+        s = self._source(["docker compose up -d"], days=10)
+        adv, _, _ = history.analyze_aliases([s], set(), 5, is_command=NO_CMD)
+        self.assertNotIn("Project-specific", adv[0].problem)
+
+    def test_venv_activate_becomes_one_advice(self):
+        s = self._source(["source .venv/bin/activate", ". ../api/.venv/bin/activate"], days=30)
+        adv, aliased, _ = history.analyze_aliases([s], set(), 5, is_command=NO_CMD)
+        self.assertEqual(adv, [])
+        self.assertEqual(history.analyze_sequences([s], set(), {}, 5, set(), is_command=NO_CMD), [])
+        venv = history.analyze_venv([s], set(), 5)
+        self.assertEqual(len(venv), 1)
+        self.assertEqual(venv[0].title, "Stop activating virtualenvs by hand")
+        self.assertIn("brew install direnv", venv[0].apply)
+        self.assertIn("brew uninstall direnv", venv[0].remove)
+        # same formula: 30/month x 25 chars + 30/month x 27 chars
+        self.assertAlmostEqual(venv[0].minutes[1], 30 * (25 + 27) / 200.0, places=3)
+        s = self._source(["source .venv/bin/activate", "uv sync"], days=30)
+        venv = history.analyze_venv([s], set(), 5)
+        self.assertIn("uv run", venv[0].apply[0])
+
+    def test_history_settings_advice(self):
+        short = self._source(["ls -la"], days=10)
+        adv = history.history_settings_advice([short])
+        self.assertEqual(len(adv), 1)
+        self.assertEqual(adv[0].minutes, (0.0, 0.0))
+        self.assertIn("Add to ~/.zshrc:  setopt EXTENDED_HISTORY", adv[0].apply)
+        self.assertIn("HISTSIZE=50000", adv[0].apply[1])
+        self.assertTrue(adv[0].remove)
+        no_ts = src_from_text("ls -la\n" * 2000)
+        self.assertIn("no timestamps", history.history_settings_advice([no_ts])[0].problem)
+        long_ts = self._source(["ls -la"] * 40, days=30)
+        self.assertEqual(history.history_settings_advice([long_ts]), [])
+        bash = src_from_text("ls\n", label="~/.bash_history")
+        self.assertEqual(history.history_settings_advice([bash]), [])
 
 
 if __name__ == "__main__":

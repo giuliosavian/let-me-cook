@@ -56,7 +56,48 @@ def _truthy(v):
     return str(v).lower() in ("true", "yes", "on", "1")
 
 
-def analyze_git(cfg, sources, exclude, min_count):
+PUBKEY_PREFERENCE = ("id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub")
+
+
+def find_pubkey(ssh_dir):
+    """Name of the public key to sign with: '' if none exists, None if unknown."""
+    if not ssh_dir:
+        return None
+    try:
+        pubs = sorted(n for n in os.listdir(ssh_dir)
+                      if n.endswith(".pub") and os.path.isfile(os.path.join(ssh_dir, n)))
+    except OSError:
+        return None
+    for n in PUBKEY_PREFERENCE:
+        if n in pubs:
+            return n
+    return pubs[0] if pubs else ""
+
+
+def _signing_steps(pubkey, ssh_label):
+    """Apply/remove commands for SSH signing, creating a key first if none exists."""
+    final = ["git config --global commit.gpgsign true",
+             "Add the same public key as a *signing key* on your git host"]
+    remove = ["git config --global --unset commit.gpgsign",
+              "git config --global --unset user.signingkey",
+              "git config --global --unset gpg.format"]
+    if pubkey is None:
+        key = "%s/<your key>.pub   # path of your public key" % ssh_label
+        return ["git config --global gpg.format ssh",
+                "git config --global user.signingkey " + key] + final, remove
+    if pubkey == "":
+        key = "%s/id_ed25519.pub" % ssh_label
+        return (["ssh-keygen -t ed25519 -C \"<your email>\"   # no key found: creates one, "
+                 "you type a passphrase",
+                 "git config --global gpg.format ssh",
+                 "git config --global user.signingkey " + key] + final,
+                remove + ["The new key can be deleted if unused:  rm %s/id_ed25519 %s"
+                          % (ssh_label, key)])
+    return (["git config --global gpg.format ssh",
+             "git config --global user.signingkey %s/%s" % (ssh_label, pubkey)] + final, remove)
+
+
+def analyze_git(cfg, sources, exclude, min_count, ssh_dir=None, ssh_label="~/.ssh"):
     """Missing aliases for frequent git subcommands + commit signing."""
     info = {"config": cfg is not None, "signing": None, "aliases": 0}
     cfg = cfg or {}
@@ -98,6 +139,7 @@ def analyze_git(cfg, sources, exclude, min_count):
     signing = _truthy(cfg.get("commit.gpgsign", "false"))
     info["signing"] = signing if info["config"] else None
     if not signing and (info["config"] or git_total >= min_count):
+        apply, remove = _signing_steps(find_pubkey(ssh_dir), ssh_label)
         advices.append(model.Advice(
             category="git",
             title="Sign your commits (SSH signing)",
@@ -105,13 +147,8 @@ def analyze_git(cfg, sources, exclude, min_count):
             "anyone can author commits in your name."
             % ("" if cfg.get("gpg.format") else " and gpg.format is not set"),
             tool="git SSH signing (git >= 2.34, no extra software)",
-            apply=[
-                "git config --global gpg.format ssh",
-                "git config --global user.signingkey ~/.ssh/id_ed25519.pub   # your public key",
-                "git config --global commit.gpgsign true",
-                "Add the same public key as a *signing key* on your git host",
-            ],
-            remove=["git config --global --unset commit.gpgsign"],
+            apply=apply,
+            remove=remove,
             security=True,
         ))
     return advices, info

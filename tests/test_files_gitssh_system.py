@@ -71,6 +71,24 @@ class GitTests(unittest.TestCase):
         self.assertEqual(len(adv), 1)
         self.assertFalse(info["signing"])
 
+    def test_signing_uses_existing_public_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(os.path.join(d, "work_key.pub"), "ssh-ed25519 AAAAfake x\n")
+            write(os.path.join(d, "work_key"), "x")
+            adv, _ = gitssh.analyze_git({}, [], set(), 5, ssh_dir=d)
+            apply = adv[0].apply
+            self.assertIn("git config --global user.signingkey ~/.ssh/work_key.pub", apply)
+            self.assertFalse(any("id_ed25519" in a or "ssh-keygen" in a for a in apply))
+
+    def test_signing_without_any_key_creates_one_first(self):
+        with tempfile.TemporaryDirectory() as d:
+            adv, _ = gitssh.analyze_git({}, [], set(), 5, ssh_dir=d)
+            apply = adv[0].apply
+            self.assertTrue(apply[0].startswith('ssh-keygen -t ed25519 -C "<your email>"'))
+            self.assertIn("git config --global gpg.format ssh", apply[1:])
+            self.assertIn("git config --global user.signingkey ~/.ssh/id_ed25519.pub", apply)
+            self.assertIn("git config --global commit.gpgsign true", apply)
+
 
 class SystemTests(unittest.TestCase):
     def test_on(self):

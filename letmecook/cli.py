@@ -108,6 +108,8 @@ def checkup(args, runner=None, now=None, is_command=None):
     if aliased or seq:
         r.advices.append(history.you_should_use_advice())
     r.advices.extend(_run(r, "navigation", history.analyze_cd, sources, flagged, args.min_count) or [])
+    r.advices.extend(_run(r, "shell", history.analyze_venv, sources, flagged, args.min_count) or [])
+    r.advices.extend(_run(r, "shell", history.history_settings_advice, sources) or [])
 
     if r.findings:
         kinds = sorted(set(f.type for f in r.findings))
@@ -146,11 +148,13 @@ def checkup(args, runner=None, now=None, is_command=None):
         for e in s.entries:
             if history.normalize(e.cmd) in aliased:
                 git_exclude.add(e.cmd)
-    res = _run(r, "git", gitssh.analyze_git, cfg, sources, git_exclude, args.min_count)
+    ssh_dir = args.ssh_dir or os.path.join(home, ".ssh")
+    ssh_label = ssh_dir if args.ssh_dir else "~/.ssh"
+    res = _run(r, "git", gitssh.analyze_git, cfg, sources, git_exclude, args.min_count,
+               ssh_dir=ssh_dir, ssh_label=ssh_label)
     if res:
         r.advices.extend(res[0])
         r.git = res[1]
-    ssh_dir = args.ssh_dir or os.path.join(home, ".ssh")
     r.ssh_keys = _run(r, "ssh", gitssh.scan_ssh, ssh_dir)
     r.advices.extend(_run(r, "ssh", gitssh.ssh_advice, r.ssh_keys) or [])
 

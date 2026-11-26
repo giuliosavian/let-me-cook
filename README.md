@@ -55,7 +55,7 @@ letmecook checkup [--out DIR] [--no-files] [--days 90] [--min-count 5]
    details. Secrets are always masked.
 3. **`letmecook-share.md`**: aggregates only, safe to post — "N–M h/month recoverable (estimate)",
    number of suggestions per category, yes/no security answers. No paths, commands, host names,
-   user names or key names.
+   user names or key names. The last line links to https://github.com/giuliosavian/let-me-cook.
 
 ## What it reads
 
@@ -93,9 +93,20 @@ letmecook checkup [--out DIR] [--no-files] [--days 90] [--min-count 5]
 ## Analyzers (v0)
 
 1. **History habits**: repeated commands → alias; repeated sequences of 2–3 commands typed within
-   5 minutes → shell function; frequent `cd` targets → [zoxide](https://github.com/ajeetdsouza/zoxide);
-   then [zsh-you-should-use](https://github.com/MichaelAquilina/zsh-you-should-use) (or
+   5 minutes → shell function; frequent `cd` targets → [zoxide](https://github.com/ajeetdsouza/zoxide)
+   (only if they add up to at least 10 `cd`/month, `ZOXIDE_MIN_CD_PER_MONTH`); then [zsh-you-should-use](https://github.com/MichaelAquilina/zsh-you-should-use) (or
    [alias-tips](https://github.com/djui/alias-tips)) to remember the aliases.
+   Alias names are initials of the meaningful words (skipping `run`, `python`, `-m`), at least
+   3 characters, never with numeric suffixes, never clashing with an existing command or shell
+   builtin (e.g. `docker compose up -d` → `dcud`, `npm run build` → `nbu`). Commands tied to one
+   project (`uv run <name>`, `npm run <script>`, `python main.py`) get the note "consider a
+   `just`/Makefile task instead".
+   `source …/.venv/bin/activate` (or `. …/activate`) is never aliased: it becomes one
+   "Stop activating virtualenvs by hand" suggestion → `uv run` if `uv` appears in your history,
+   otherwise [direnv](https://direnv.net) (`.envrc` with `source .venv/bin/activate`).
+   If the zsh history has no timestamps or fewer than 1,000 commands, it suggests
+   `setopt EXTENDED_HISTORY`, `HISTSIZE=50000`, `SAVEHIST=50000` for better estimates next time
+   (no time saving claimed).
 2. **Credentials in history**: AWS `AKIA…`, GitHub `ghp_/gho_/github_pat_`, Slack `xox…`,
    OpenAI/Anthropic `sk-…`, Stripe `sk_live_`, Google `AIza…`, JWT, `Authorization: Bearer`,
    `[export] *TOKEN|SECRET|PASSWORD|PASS|KEY=…` (with or without `export`), `curl -u user:pass`, mysql `-p<password>`, URLs with `user:pass@`.
@@ -103,7 +114,9 @@ letmecook checkup [--out DIR] [--no-files] [--days 90] [--min-count 5]
    [gitleaks](https://github.com/gitleaks/gitleaks) or Bagel by BoostSecurity.
 3. **Downloads**: count, size, age (>30 / >90 days), old `.dmg/.pkg/.zip` → an
    [organize](https://github.com/tfeldmann/organize) rule, previewed with `organize sim`.
-4. **git and SSH**: missing git aliases for frequent subcommands, unsigned commits (SSH signing),
+4. **git and SSH**: missing git aliases for frequent subcommands, unsigned commits (SSH signing
+   with your real public key from `~/.ssh`; if there is none, the steps start with
+   `ssh-keygen -t ed25519 -C "<your email>"`),
    keys without passphrase → `ssh-keygen -p -f <key>` (you run it).
 5. **System security**: FileVault and firewall state, with the System Settings path. For a full
    audit consider a dedicated tool (e.g. `fort` — low confidence, verify before use).
@@ -123,6 +136,8 @@ Every number is labelled "estimate" and shown as a range. Only items repeated at
   covered by a proposed alias count with the alias length (no double counting); git aliases
   ignore commands already covered by a shell alias.
 - **zoxide**: each `cd` to a frequent folder replaced by a jump saves 2–5 s.
+- **Virtualenv activation**: the whole activate command is no longer typed:
+  `repetitions_per_month × command length ÷ typing_speed`, summed over the activate commands.
 - **Downloads**: explicit assumption of 2–6 searches/month losing 10–30 s each → 0.3–3 min/month.
 - Alias, function and git alias suggestions whose upper estimate is below 0.1 min/month are dropped as noise.
 - **Security fixes** claim no time saving.

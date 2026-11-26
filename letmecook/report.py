@@ -6,6 +6,9 @@ import time
 from . import __version__, creds, model
 
 
+PROJECT_URL = "https://github.com/giuliosavian/let-me-cook"
+
+
 def fnum(x):
     if x <= 0:
         return "0"
@@ -184,7 +187,8 @@ def render_share(r):
     L.append("- Security:")
     for label, val in _security_summary(r):
         L.append("  - %s: %s" % (label, val))
-    L += ["", "Generated locally by letmecook %s: no network, no telemetry, read-only." % __version__, ""]
+    L += ["", "Generated locally by letmecook %s: no network, no telemetry, read-only." % __version__,
+          "", "Run your own check-up: %s" % PROJECT_URL, ""]
     return "\n".join(L)
 
 

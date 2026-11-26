@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 
 [project]
 name = "letmecook"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local, read-only check-up of your Mac shell habits: aliases, credentials in history, Downloads, git/SSH, system security."
 readme = "README.md"
 requires-python = ">=3.9"

@@ -8,7 +8,7 @@ kwargs = {}
 if int(setuptools.__version__.split(".")[0]) < 61:
     kwargs = dict(
         name="letmecook",
-        version="0.1.0",
+        version="0.1.1",
         packages=["letmecook"],
         python_requires=">=3.9",
         entry_points={"console_scripts": ["letmecook=letmecook.cli:main"]},

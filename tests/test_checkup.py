@@ -63,6 +63,8 @@ class CheckupTests(unittest.TestCase):
         self.assertIn("MySQL password", private)
         self.assertEqual(oct(os.stat(os.path.join(self.out, "letmecook-report.md")).st_mode & 0o777), "0o600")
         self.assertIn("(estimate)", term)
+        self.assertIn("user.signingkey ~/.ssh/id_fakeplain.pub", private)
+        self.assertIn("setopt EXTENDED_HISTORY", private)
 
     def test_secrets_never_in_any_output(self):
         term = self.run_checkup()
@@ -80,6 +82,8 @@ class CheckupTests(unittest.TestCase):
             if needle:
                 self.assertNotIn(needle, share)
         self.assertIn("h/month (estimate)", share)
+        last = share.rstrip("\n").splitlines()[-1]
+        self.assertIn("https://github.com/giuliosavian/let-me-cook", last)
         self.assertIn("Credentials found in shell history: yes (2)", share)
         self.assertIn("SSH keys without passphrase: yes (1)", share)
 
